@@ -37,7 +37,7 @@ jobs:
       - name: Build ArkKVMCamera device frontend
         working-directory: frontend-src
         run: |
-          npm install -g pnpm
+          npm install -g pnpm pnpm@10.11.1
           chmod +x build.sh run.sh
           pnpm install
           ./build.sh --target device
