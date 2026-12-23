@@ -57,7 +57,7 @@ jobs:
           fi
           curl -fSL "$BUILDKIT_URL" -o buildkit.tar.zst
           mkdir -p buildkit-tmp
-          tar -I zstd -xf buildkit.tar.zst -C buildkit-tmp
+          tar -I "zstd --long=31" -xf buildkit.tar.zst -C buildkit-tmp
           rm -f buildkit.tar.zst
           GCC_PATH="$(find buildkit-tmp -type f -name 'arm-rockchip830-linux-uclibcgnueabihf-gcc' | head -n 1)"
           if [ -z "$GCC_PATH" ]; then
