@@ -9,24 +9,124 @@ jobs:
     timeout-minutes: 60
 
     steps:
+      - name: Install system build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential clang libclang-dev llvm-dev cmake ninja-build \
+            pkg-config autoconf automake libtool curl wget git unzip zip \
+            python3 xz-utils zstd libssl-dev jq
+
       - name: Checkout arkkvm-app
         uses: actions/checkout@v4
         with:
           path: arkkvm-app
 
-      - name: Inspect arkkvm-app/build.sh and arkkvm-system toolchain layout
+      - name: Checkout ArkKVMCamera frontend
+        uses: actions/checkout@v4
+        with:
+          repository: sburque/ArkKVMCamera
+          ssh-key: ${{ secrets.FRONTEND_DEPLOY_KEY }}
+          path: frontend-src
+
+      - name: Setup Node.js 22 and pnpm
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build ArkKVMCamera device frontend
+        working-directory: frontend-src
         run: |
-          echo "=== arkkvm-app/build.sh ==="
-          cat arkkvm-app/build.sh
-          echo "=== arkkvm-app/README.md (first 120 lines) ==="
-          head -n 120 arkkvm-app/README.md || true
-          echo "=== arkkvm-system layout ==="
-          git clone --depth 1 --filter=blob:none --no-checkout \
-            https://github.com/arkkvm/arkkvm-system.git arkkvm-system-tmp
-          cd arkkvm-system-tmp
-          echo "--- tools/ ---"
-          git ls-tree -r --name-only HEAD tools | head -n 60 || true
-          echo "--- archives ---"
-          git ls-tree -r --name-only HEAD | grep -E 'toolchain|rockchip830.*\.(tar|xz|bz2|gz|zip)|buildkit' | head -n 40 || true
-          echo "--- make_buildkit.sh ---"
-          git show HEAD:make_buildkit.sh || true
+          npm install -g pnpm@10.11.1
+          chmod +x build.sh run.sh
+          pnpm install
+          ./build.sh --target device
+          mkdir -p ../arkkvm-app/frontend/dist
+          rm -rf ../arkkvm-app/frontend/dist/*
+          cp -r dist/device/* ../arkkvm-app/frontend/dist/
+
+      - name: Download prebuilt RV1106 buildkit (toolchain + Rockchip sysroot)
+        run: |
+          set -euo pipefail
+          BUILDKIT_URL="$(curl -fsSL https://api.github.com/repos/jetkvm/rv1106-system/releases | \
+            jq -r '[.[].assets[] | select(.name | test("buildkit.*\\.tar\\.zst$"))][0].browser_download_url')"
+          echo "Downloading buildkit from: $BUILDKIT_URL"
+          if [ -z "$BUILDKIT_URL" ] || [ "$BUILDKIT_URL" = "null" ]; then
+            echo "ERROR: Could not locate buildkit tarball in jetkvm/rv1106-system releases."
+            exit 1
+          fi
+          curl -fSL "$BUILDKIT_URL" -o buildkit.tar.zst
+          mkdir -p buildkit-tmp
+          tar -I zstd -xf buildkit.tar.zst -C buildkit-tmp
+          rm -f buildkit.tar.zst
+          GCC_PATH="$(find buildkit-tmp -type f -name 'arm-rockchip830-linux-uclibcgnueabihf-gcc' | head -n 1)"
+          if [ -z "$GCC_PATH" ]; then
+            echo "ERROR: arm-rockchip830-linux-uclibcgnueabihf-gcc not found inside buildkit tarball."
+            find buildkit-tmp -maxdepth 3
+            exit 1
+          fi
+          BUILDKIT_DIR="$(dirname "$(dirname "$GCC_PATH")")"
+          mv "$BUILDKIT_DIR" ./arm-rockchip830-linux-uclibcgnueabihf
+          rm -rf buildkit-tmp
+          ls -la arm-rockchip830-linux-uclibcgnueabihf/bin | head -n 15
+
+      - name: Build opus-1.5.1 for ARMv7 uClibc
+        run: |
+          set -euo pipefail
+          curl -fsSL https://downloads.xiph.org/releases/opus/opus-1.5.1.tar.gz -o opus-1.5.1.tar.gz
+          tar -xzf opus-1.5.1.tar.gz
+          TOOLCHAIN="$(realpath arm-rockchip830-linux-uclibcgnueabihf)"
+          export PATH="$TOOLCHAIN/bin:$PATH"
+          cd opus-1.5.1
+          ./configure \
+            --host=arm-rockchip830-linux-uclibcgnueabihf \
+            --prefix="$(pwd)" \
+            --disable-shared \
+            --enable-static \
+            --disable-doc \
+            --disable-extra-programs
+          make -j"$(nproc)"
+          make install
+          ls -la lib
+
+      - name: Ensure netboot.xyz ISO exists
+        working-directory: arkkvm-app
+        run: |
+          mkdir -p assets/images
+          if [ ! -f assets/images/netboot.xyz-multiarch.iso ]; then
+            curl -fsSL -o assets/images/netboot.xyz-multiarch.iso \
+              https://boot.netboot.xyz/ipxe/netboot.xyz-multiarch.iso
+          fi
+          ls -lh assets/images/netboot.xyz-multiarch.iso
+
+      - name: Setup Rust nightly (for -Z build-std)
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+
+      - name: Install bindgen-cli
+        run: cargo install bindgen-cli --locked
+
+      - name: Build arkkvm_app
+        working-directory: arkkvm-app
+        env:
+          BUILDKIT_ROOT: ${{ github.workspace }}/arm-rockchip830-linux-uclibcgnueabihf
+          OPUS_LIB_DIR: ${{ github.workspace }}/opus-1.5.1/lib
+          CARGO_TARGET_ARMV7_UNKNOWN_LINUX_UCLIBCEABIHF_LINKER: ${{ github.workspace }}/arm-rockchip830-linux-uclibcgnueabihf/bin/arm-rockchip830-linux-uclibcgnueabihf-gcc
+        run: |
+          chmod +x build.sh
+          ./build.sh
+
+      - name: Collect built binaries
+        run: |
+          mkdir -p out
+          find arkkvm-app/target -type f -name "arkkvm_app" -exec cp {} out/ \;
+          find arkkvm-app/target -type f -name "arkkvm_usb" -exec cp {} out/ \; || true
+          ls -lh out/
+
+      - name: Upload built artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: arkkvm_app-rv1106
+          path: out/*
+          if-no-files-found: error
