@@ -1,0 +1,119 @@
+name: Build ArkKVM App
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-arkkvm-app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Install system build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential clang libclang-dev llvm-dev cmake ninja-build \
+            pkg-config autoconf automake libtool curl wget git unzip zip \
+            python3 xz-utils libssl-dev
+
+      - name: Checkout arkkvm-app
+        uses: actions/checkout@v4
+        with:
+          path: arkkvm-app
+
+      - name: Checkout ArkKVMCamera frontend
+        uses: actions/checkout@v4
+        with:
+          repository: sburque/ArkKVMCamera
+          ssh-key: ${{ secrets.FRONTEND_DEPLOY_KEY }}
+          path: frontend-src
+
+      - name: Setup Node.js 22 and pnpm
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build ArkKVMCamera device frontend
+        working-directory: frontend-src
+        run: |
+          npm install -g pnpm
+          chmod +x build.sh run.sh
+          pnpm install
+          ./build.sh --target device
+          mkdir -p ../arkkvm-app/frontend/dist
+          rm -rf ../arkkvm-app/frontend/dist/*
+          cp -r dist/device/* ../arkkvm-app/frontend/dist/
+
+      - name: Fetch Rockchip RV1106 cross-toolchain from arkkvm-system
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse \
+            https://github.com/arkkvm/arkkvm-system.git arkkvm-system-tmp
+          cd arkkvm-system-tmp
+          git sparse-checkout set tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf
+          cd ..
+          mv arkkvm-system-tmp/tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf ./arm-rockchip830-linux-uclibcgnueabihf
+          rm -rf arkkvm-system-tmp
+          ls -la arm-rockchip830-linux-uclibcgnueabihf/bin | head -n 20
+
+      - name: Build opus-1.5.1 for ARMv7 uClibc
+        run: |
+          curl -fsSL https://downloads.xiph.org/releases/opus/opus-1.5.1.tar.gz -o opus-1.5.1.tar.gz
+          tar -xzf opus-1.5.1.tar.gz
+          TOOLCHAIN="$(realpath arm-rockchip830-linux-uclibcgnueabihf)"
+          export PATH="$TOOLCHAIN/bin:$PATH"
+          cd opus-1.5.1
+          ./configure \
+            --host=arm-rockchip830-linux-uclibcgnueabihf \
+            --prefix="$(pwd)" \
+            --disable-shared \
+            --enable-static \
+            --disable-doc \
+            --disable-extra-programs
+          make -j"$(nproc)"
+          make install
+          ls -la lib
+
+      - name: Ensure netboot.xyz ISO exists
+        working-directory: arkkvm-app
+        run: |
+          mkdir -p assets/images
+          if [ ! -f assets/images/netboot.xyz-multiarch.iso ]; then
+            curl -fsSL -o assets/images/netboot.xyz-multiarch.iso \
+              https://boot.netboot.xyz/ipxe/netboot.xyz-multiarch.iso
+          fi
+          ls -lh assets/images/netboot.xyz-multiarch.iso
+
+      - name: Setup Rust nightly (for -Z build-std)
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+
+      - name: Install bindgen-cli
+        run: cargo install bindgen-cli --locked
+
+      - name: Build arkkvm_app
+        working-directory: arkkvm-app
+        env:
+          BUILDKIT_ROOT: ${{ github.workspace }}/arm-rockchip830-linux-uclibcgnueabihf
+          OPUS_LIB_DIR: ${{ github.workspace }}/opus-1.5.1/lib
+          CARGO_TARGET_ARMV7_UNKNOWN_LINUX_UCLIBCEABIHF_LINKER: ${{ github.workspace }}/arm-rockchip830-linux-uclibcgnueabihf/bin/arm-rockchip830-linux-uclibcgnueabihf-gcc
+        run: |
+          chmod +x build.sh
+          echo "=== Inspecting arkkvm-app/build.sh ==="
+          head -n 80 build.sh
+          ./build.sh
+
+      - name: Collect built binaries
+        run: |
+          mkdir -p out
+          find arkkvm-app/target -type f -name "arkkvm_app" -exec cp {} out/ \;
+          find arkkvm-app/target -type f -name "arkkvm_usb" -exec cp {} out/ \; || true
+          ls -lh out/
+
+      - name: Upload built artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: arkkvm_app-rv1106
+          path: out/*
+          if-no-files-found: error
