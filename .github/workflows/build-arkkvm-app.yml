@@ -37,7 +37,7 @@ jobs:
       - name: Build ArkKVMCamera device frontend
         working-directory: frontend-src
         run: |
-          npm install -g pnpm pnpm@10.11.1
+          npm install -g pnpm@10.11.1
           chmod +x build.sh run.sh
           pnpm install
           ./build.sh --target device
@@ -47,12 +47,24 @@ jobs:
 
       - name: Fetch Rockchip RV1106 cross-toolchain from arkkvm-system
         run: |
-          git clone --depth 1 --filter=blob:none --sparse \
+          git clone --depth 1 --filter=blob:none --no-checkout \
             https://github.com/arkkvm/arkkvm-system.git arkkvm-system-tmp
           cd arkkvm-system-tmp
-          git sparse-checkout set tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf
+          echo "=== Searching for toolchain & rockit paths in arkkvm-system ==="
+          git ls-tree -r --name-only HEAD | grep -iE 'rockchip830|toolchain|librockit|rockchip_mpp' | head -n 60 || true
+          TOOLCHAIN_PATH="$(git ls-tree -r --name-only HEAD | grep -E 'arm-rockchip830-linux-uclibcgnueabihf/bin/arm-rockchip830-linux-uclibcgnueabihf-gcc$' | head -n 1 | sed 's|/bin/.*||')"
+          if [ -z "$TOOLCHAIN_PATH" ]; then
+            echo "=== Top-level folders in arkkvm-system ==="
+            git ls-tree --name-only HEAD
+            echo "ERROR: Prebuilt toolchain binary not found inside arkkvm-system (it may be a separate download or archive)."
+            exit 1
+          fi
+          echo "Found toolchain at: $TOOLCHAIN_PATH"
+          git sparse-checkout init --cone
+          git sparse-checkout set "$TOOLCHAIN_PATH"
+          git checkout
           cd ..
-          mv arkkvm-system-tmp/tools/linux/toolchain/arm-rockchip830-linux-uclibcgnueabihf ./arm-rockchip830-linux-uclibcgnueabihf
+          mv "arkkvm-system-tmp/$TOOLCHAIN_PATH" ./arm-rockchip830-linux-uclibcgnueabihf
           rm -rf arkkvm-system-tmp
           ls -la arm-rockchip830-linux-uclibcgnueabihf/bin | head -n 20
 
