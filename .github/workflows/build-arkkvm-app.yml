@@ -127,6 +127,9 @@ jobs:
             rm -f /tmp/cloud_local.pem
           fi
 
+          # Remove optional Rockchip AI libs absent from JetKVM's RV1106 buildkit
+          sed -i '/rustc-link-lib=rockiva/d; /rustc-link-lib=rknnmrt/d' crates/rockchip_mpi_sys/build.rs
+
           # Work around xxhash-rust 0.8.15 bug with +neon on 32-bit armv7
           mkdir -p .cargo
           python3 - <<'PY'
