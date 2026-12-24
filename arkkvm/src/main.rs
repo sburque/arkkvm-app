@@ -58,6 +58,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Initialize virtual mic service when enabled in saved config
     let _ = services::init_virtual_mic_from_config().await;
+    usb::vcam::start_vcam_bridge();
 
     // Initialize display (lvgl rotation, static contents, backlight tickers)
     // display::init_display().await?;

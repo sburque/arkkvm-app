@@ -229,12 +229,6 @@ pub fn build_gadget(
             UvcFrame::new(
                 UVC_FRAME_WIDTH,
                 UVC_FRAME_HEIGHT,
-                Format::Yuyv,
-                UVC_FRAME_INTERVALS_100NS.iter().copied(),
-            ),
-            UvcFrame::new(
-                UVC_FRAME_WIDTH,
-                UVC_FRAME_HEIGHT,
                 Format::Mjpeg,
                 UVC_FRAME_INTERVALS_100NS.iter().copied(),
             ),

@@ -353,6 +353,7 @@ async fn init_protected_routes() -> anyhow::Result<Router> {
         // WebRTC routes
         .push(Router::with_path("/webrtc/session").post(handle_webrtc_session))
         .push(Router::with_path("/webrtc/signaling/client").get(handle_webrtc_signaling_client))
+        .push(Router::with_path("/webrtc/vcam/ws").get(handle_vcam_websocket))
         // Cloud routes
         .push(Router::with_path("/cloud/binding/request").post(handle_cloud_binding_request))
         .push(Router::with_path("/cloud/register").post(handle_cloud_register))
@@ -2090,4 +2091,29 @@ fn append_expired_cookie(res: &mut Response, name: &str, secure: bool) {
         "Set-Cookie",
         salvo::http::HeaderValue::from_str(&cookie.to_string()).unwrap(),
     );
+}
+
+#[handler]
+async fn handle_vcam_websocket(req: &mut Request, res: &mut Response) -> Result<(), StatusError> {
+    let _ = WebSocketUpgrade::new()
+        .upgrade(req, res, |mut ws: WebSocket| async move {
+            info!("VCam MJPEG WebSocket connected");
+            while let Some(Ok(msg)) = ws.recv().await {
+                if msg.is_binary() {
+                    let bytes = msg.as_bytes();
+                    if bytes.len() >= 128
+                        && bytes.len() <= 600_000
+                        && bytes[0] == 0xFF
+                        && bytes[1] == 0xD8
+                    {
+                        crate::hardware::usb::vcam::publish_jpeg_frame(bytes.to_vec());
+                    }
+                } else if msg.is_close() {
+                    break;
+                }
+            }
+            info!("VCam MJPEG WebSocket disconnected");
+        })
+        .await;
+    Ok(())
 }

@@ -19,6 +19,7 @@ pub mod mcp_ssh;
 pub mod mic;
 pub mod network_adapter;
 pub mod storage;
+pub mod vcam;
 
 #[derive(Debug)]
 pub enum UsbDeviceType {
