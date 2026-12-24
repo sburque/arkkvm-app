@@ -42,7 +42,7 @@ jobs:
           set -euo pipefail
           npm install -g pnpm@10.11.1
           cd frontend-src
-          pnpm install --frozen-lockfile
+          pnpm install --no-frozen-lockfile
           chmod +x build.sh
           ./build.sh --target device
           cd "$GITHUB_WORKSPACE"
