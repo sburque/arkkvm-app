@@ -211,11 +211,11 @@ async fn video_frame_writer(mut rx: mpsc::Receiver<FramePacket>) {
                 }
                 Err(_) => {
                     warn!(
-                        "timed out writing video sample for role {} after {:?}",
+                        "timed out writing video sample for role {} after {:?} (skipping frame)",
                         role, VIDEO_WRITE_TIMEOUT
                     );
                     VIDEO_DROP_COUNTER.inc();
-                    false
+                    true
                 }
             };
 
