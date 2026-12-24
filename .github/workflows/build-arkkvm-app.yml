@@ -43,7 +43,7 @@ jobs:
           npm install -g pnpm@10.11.1
           cd frontend-src
           pnpm install --no-frozen-lockfile
-          chmod +x build.sh
+          chmod +x build.sh run.sh
           ./build.sh --target device
           cd "$GITHUB_WORKSPACE"
           rm -rf frontend/dist
