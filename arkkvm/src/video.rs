@@ -99,7 +99,7 @@ pub async fn init_video_state_updater() -> anyhow::Result<()> {
 pub async fn ensure_video_pipeline_started() -> anyhow::Result<()> {
     VIDEO_PIPELINE_STARTED
         .get_or_try_init(|| async {
-            let (tx, rx) = mpsc::channel::<FramePacket>(32);
+            let (tx, rx) = mpsc::channel::<FramePacket>(4);
             let _ = VIDEO_FRAME_TX.set(tx);
             
             tokio::spawn(video_frame_writer(rx));
