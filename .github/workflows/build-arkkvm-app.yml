@@ -172,6 +172,8 @@ jobs:
           echo "BUILDKIT_ROOT: $BUILDKIT_ROOT"
           ls -la "$BUILDKIT_ROOT/bin/arm-rockchip830-linux-uclibcgnueabihf-gcc"
           ln -sfn "$BUILDKIT_ROOT" "$(dirname "$GITHUB_WORKSPACE")/arm-rockchip830-linux-uclibcgnueabihf"
+          ln -sfn "$GITHUB_WORKSPACE/opus-1.5.1" "$(dirname "$GITHUB_WORKSPACE")/opus-1.5.1"
+          ls -lh "$(dirname "$GITHUB_WORKSPACE")/opus-1.5.1/lib/"
           export PATH="$BUILDKIT_ROOT/bin:$PATH"
           export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_UCLIBCEABIHF_LINKER="$BUILDKIT_ROOT/bin/arm-rockchip830-linux-uclibcgnueabihf-gcc"
           export CC_armv7_unknown_linux_uclibceabihf="$BUILDKIT_ROOT/bin/arm-rockchip830-linux-uclibcgnueabihf-gcc"
