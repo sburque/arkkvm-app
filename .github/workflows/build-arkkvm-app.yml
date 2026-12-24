@@ -169,6 +169,13 @@ jobs:
           set -euo pipefail
           SYSROOT="$(find "$BUILDKIT_ROOT" -maxdepth 3 -type d -name sysroot | head -n 1)"
           echo "Detected SYSROOT: $SYSROOT"
+          echo "BUILDKIT_ROOT: $BUILDKIT_ROOT"
+          ls -la "$BUILDKIT_ROOT/bin/arm-rockchip830-linux-uclibcgnueabihf-gcc"
+          ln -sfn "$BUILDKIT_ROOT" "$(dirname "$GITHUB_WORKSPACE")/arm-rockchip830-linux-uclibcgnueabihf"
+          export PATH="$BUILDKIT_ROOT/bin:$PATH"
+          export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_UCLIBCEABIHF_LINKER="$BUILDKIT_ROOT/bin/arm-rockchip830-linux-uclibcgnueabihf-gcc"
+          export CC_armv7_unknown_linux_uclibceabihf="$BUILDKIT_ROOT/bin/arm-rockchip830-linux-uclibcgnueabihf-gcc"
+          export AR_armv7_unknown_linux_uclibceabihf="$BUILDKIT_ROOT/bin/arm-rockchip830-linux-uclibcgnueabihf-ar"
           export BINDGEN_EXTRA_CLANG_ARGS_armv7_unknown_linux_uclibceabihf="--target=armv7-unknown-linux-gnueabihf --sysroot=$SYSROOT -I$SYSROOT/usr/include"
           export BINDGEN_EXTRA_CLANG_ARGS="--target=armv7-unknown-linux-gnueabihf --sysroot=$SYSROOT -I$SYSROOT/usr/include"
           chmod +x build.sh
