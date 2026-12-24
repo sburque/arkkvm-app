@@ -18,7 +18,7 @@ use tracing::{debug, info, warn};
 pub const VCAM_WIDTH: u32 = 640;
 pub const VCAM_HEIGHT: u32 = 480;
 pub const VCAM_MAX_FRAME_SIZE: u32 = VCAM_WIDTH * VCAM_HEIGHT * 2;
-const VCAM_BUFFER_COUNT: u32 = 4;
+const VCAM_BUFFER_COUNT: u32 = 2;
 const SUPPORTED_INTERVALS_100NS: [u32; 4] = [333_333, 666_666, 1_000_000, 2_000_000];
 
 static PLACEHOLDER_JPEG: &[u8] = include_bytes!("vcam_placeholder.jpg");
@@ -632,7 +632,7 @@ fn run_uvc_device_loop(dev_path: &str) -> Result<(), String> {
                 // Gentle pacing so idle placeholder frames don't spin the CPU
                 let min_gap = Duration::from_nanos((interval_100ns as u64) * 100);
                 if last_push.elapsed() < min_gap {
-                    let sleep_for = min_gap.saturating_sub(last_push.elapsed()).min(Duration::from_millis(50));
+                    let sleep_for = min_gap.saturating_sub(last_push.elapsed()).min(Duration::from_millis(8));
                     std::thread::sleep(sleep_for);
                 }
                 let idx = buf.index as usize;
