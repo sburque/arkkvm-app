@@ -104,7 +104,7 @@ pub fn build_gadget(
     validate_strings(&strings)?;
 
     let mut gadget = Gadget::new(
-        Class::new(0, 0, 0), // composite device: class defined at interface level
+        Class::new(0xef, 0x02, 0x01), // IAD composite class (required for macOS/Windows UVC)
         Id::new(base_info.vendor_id, base_info.product_id),
         strings,
     );

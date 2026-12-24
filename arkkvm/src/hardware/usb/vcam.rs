@@ -78,7 +78,7 @@ pub fn start_vcam_bridge() {
             loop {
                 match find_uvc_video_device() {
                     Some(dev_path) => {
-                        info!("Found UVC gadget device: {}", dev_path);
+                        warn!("Found UVC gadget device: {}", dev_path);
                         if let Err(e) = run_uvc_device_loop(&dev_path) {
                             warn!("UVC device loop ended for {}: {}", dev_path, e);
                         }
@@ -307,7 +307,34 @@ fn clamp_interval_100ns(v: u32) -> u32 {
         .unwrap_or(&SUPPORTED_INTERVALS_100NS[0])
 }
 
-fn build_streaming_ctrl(interval_100ns: u32, w_length: usize) -> UvcRequestData {
+
+fn read_uvc_configfs_info() -> (u8, u32) {
+    let mut streaming_intf: u8 = 6;
+    let mut max_payload: u32 = 1024;
+    if let Ok(entries) = fs::read_dir("/sys/kernel/config/usb_gadget/arkkvm/functions") {
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with("uvc.") {
+                if let Ok(s) = fs::read_to_string(entry.path().join("streaming/bInterfaceNumber")) {
+                    if let Ok(v) = s.trim().parse::<u8>() {
+                        streaming_intf = v;
+                    }
+                }
+                if let Ok(s) = fs::read_to_string(entry.path().join("streaming_maxpacket")) {
+                    if let Ok(v) = s.trim().parse::<u32>() {
+                        if v >= 64 && v <= 3072 {
+                            max_payload = v;
+                        }
+                    }
+                }
+                break;
+            }
+        }
+    }
+    (streaming_intf, max_payload)
+}
+
+fn build_streaming_ctrl(interval_100ns: u32, max_payload: u32, w_length: usize) -> UvcRequestData {
     let mut ctrl = [0u8; 34];
     // bmHint = 1 (keep dwFrameInterval)
     ctrl[0..2].copy_from_slice(&1u16.to_le_bytes());
@@ -319,7 +346,7 @@ fn build_streaming_ctrl(interval_100ns: u32, w_length: usize) -> UvcRequestData 
     // dwMaxVideoFrameSize
     ctrl[18..22].copy_from_slice(&VCAM_MAX_FRAME_SIZE.to_le_bytes());
     // dwMaxPayloadTransferSize
-    ctrl[22..26].copy_from_slice(&3072u32.to_le_bytes());
+    ctrl[22..26].copy_from_slice(&max_payload.to_le_bytes());
     // UVC 1.1 tail
     ctrl[30] = 0x03; // bmFramingInfo: FID + EOF
     ctrl[31] = 1;
@@ -444,6 +471,8 @@ fn run_uvc_device_loop(dev_path: &str) -> Result<(), String> {
     let mut bufs: Vec<MmapBuf> = Vec::new();
     let mut streaming = false;
     let mut interval_100ns = SUPPORTED_INTERVALS_100NS[0];
+    let (streaming_intf, max_payload) = read_uvc_configfs_info();
+    warn!("UVC configfs: streaming_intf={}, max_payload={}", streaming_intf, max_payload);
     let mut pending_cs: u8 = 0;
     let mut last_push = Instant::now();
 
@@ -485,7 +514,7 @@ fn run_uvc_device_loop(dev_path: &str) -> Result<(), String> {
                         }
                     }
                     UVC_EVENT_STREAMON => {
-                        info!("UVC host requested STREAMON");
+                        warn!("UVC host requested STREAMON");
                         if !streaming {
                             match start_streaming(fd) {
                                 Ok(new_bufs) => {
@@ -498,7 +527,7 @@ fn run_uvc_device_loop(dev_path: &str) -> Result<(), String> {
                         }
                     }
                     UVC_EVENT_STREAMOFF => {
-                        info!("UVC host requested STREAMOFF");
+                        warn!("UVC host requested STREAMOFF");
                         if streaming {
                             free_mmaps(fd, &mut bufs);
                             streaming = false;
@@ -514,7 +543,7 @@ fn run_uvc_device_loop(dev_path: &str) -> Result<(), String> {
                         let intf = (w_index & 0xFF) as u8;
                         let cs = (w_value >> 8) as u8;
 
-                        let resp = if (req_type & 0x60) == 0x20 && entity == 0 && intf != 0 {
+                        let resp = if (req_type & 0x60) == 0x20 && entity == 0 && intf == streaming_intf {
                             // Video Streaming interface (VS_PROBE_CONTROL / VS_COMMIT_CONTROL)
                             match req {
                                 UVC_SET_CUR => {
@@ -526,7 +555,7 @@ fn run_uvc_device_loop(dev_path: &str) -> Result<(), String> {
                                 }
                                 UVC_GET_CUR | UVC_GET_MIN | UVC_GET_MAX | UVC_GET_DEF => {
                                     if cs == UVC_VS_PROBE_CONTROL || cs == UVC_VS_COMMIT_CONTROL {
-                                        build_streaming_ctrl(interval_100ns, w_length)
+                                        build_streaming_ctrl(interval_100ns, max_payload, w_length)
                                     } else {
                                         UvcRequestData { length: w_length.min(60) as i32, data: [0u8; 60] }
                                     }
