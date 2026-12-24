@@ -6,164 +6,191 @@ on:
 jobs:
   build-arkkvm-app:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    env:
+      CARGO_HOME: /home/runner/.cargo
+      CARGO_INCREMENTAL: 0
+      CARGO_TERM_COLOR: always
 
     steps:
       - name: Install system build tools
         run: |
+          set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y \
-            build-essential clang libclang-dev llvm-dev cmake ninja-build \
-            pkg-config autoconf automake libtool curl wget git unzip zip \
-            python3 xz-utils zstd libssl-dev openssl jq
+            build-essential curl git pkg-config libssl-dev \
+            clang libclang-dev llvm-dev \
+            autoconf automake libtool \
+            zstd jq openssl python3 ca-certificates xz-utils
 
       - name: Checkout arkkvm-app
         uses: actions/checkout@v4
-        with:
-          path: arkkvm-app
 
-      - name: Checkout ArkKVMCamera frontend
+      - name: Checkout private ArkKVMCamera frontend
         uses: actions/checkout@v4
         with:
           repository: sburque/ArkKVMCamera
-          ssh-key: ${{ secrets.FRONTEND_DEPLOY_KEY }}
           path: frontend-src
+          ssh-key: ${{ secrets.FRONTEND_DEPLOY_KEY }}
 
-      - name: Setup Node.js 22 and pnpm
+      - name: Setup Node.js and pnpm
         uses: actions/setup-node@v4
         with:
           node-version: "22"
 
       - name: Build ArkKVMCamera device frontend
-        working-directory: frontend-src
-        run: |
-          npm install -g pnpm@10.11.1
-          chmod +x build.sh run.sh
-          pnpm install
-          ./build.sh --target device
-          mkdir -p ../arkkvm-app/frontend/dist
-          rm -rf ../arkkvm-app/frontend/dist/*
-          cp -r dist/device/* ../arkkvm-app/frontend/dist/
-
-      - name: Download prebuilt RV1106 buildkit (toolchain + Rockchip sysroot)
         run: |
           set -euo pipefail
-          BUILDKIT_URL="$(curl -fsSL https://api.github.com/repos/jetkvm/rv1106-system/releases | \
-            jq -r '[.[].assets[] | select(.name | test("buildkit.*\\.tar\\.zst$"))][0].browser_download_url')"
-          echo "Downloading buildkit from: $BUILDKIT_URL"
-          if [ -z "$BUILDKIT_URL" ] || [ "$BUILDKIT_URL" = "null" ]; then
-            echo "ERROR: Could not locate buildkit tarball in jetkvm/rv1106-system releases."
-            exit 1
-          fi
-          curl -fSL "$BUILDKIT_URL" -o buildkit.tar.zst
+          npm install -g pnpm@10.11.1
+          cd frontend-src
+          pnpm install --frozen-lockfile
+          chmod +x build.sh
+          ./build.sh --target device
+          cd "$GITHUB_WORKSPACE"
+          rm -rf frontend/dist
+          mkdir -p frontend/dist
+          cp -r frontend-src/dist/device/. frontend/dist/
+          ls -la frontend/dist/
+
+      - name: Download RV1106 buildkit
+        run: |
+          set -euo pipefail
+          URL="https://github.com/jetkvm/rv1106-system/releases/download/release/v0.2.8/kvm-native-buildkit.tar.zst"
+          curl -fSL "$URL" -o buildkit.tar.zst
           mkdir -p buildkit-tmp
           tar -I "zstd --long=31" -xf buildkit.tar.zst -C buildkit-tmp
           rm -f buildkit.tar.zst
-          GCC_PATH="$(find buildkit-tmp -type f -name 'arm-rockchip830-linux-uclibcgnueabihf-gcc' | head -n 1)"
-          if [ -z "$GCC_PATH" ]; then
-            echo "ERROR: arm-rockchip830-linux-uclibcgnueabihf-gcc not found inside buildkit tarball."
-            find buildkit-tmp -maxdepth 3
+          FOUND="$(find buildkit-tmp -maxdepth 3 -type f -name 'arm-rockchip830-linux-uclibcgnueabihf-gcc' | head -n 1)"
+          if [ -z "$FOUND" ]; then
+            echo "Could not find arm-rockchip830-linux-uclibcgnueabihf-gcc inside buildkit archive"
             exit 1
           fi
-          BUILDKIT_DIR="$(dirname "$(dirname "$GCC_PATH")")"
-          mv "$BUILDKIT_DIR" ./arm-rockchip830-linux-uclibcgnueabihf
+          BUILDKIT_DIR="$(dirname "$(dirname "$FOUND")")"
+          mv "$BUILDKIT_DIR" "$GITHUB_WORKSPACE/arm-rockchip830-linux-uclibcgnueabihf"
           rm -rf buildkit-tmp
-          ls -la arm-rockchip830-linux-uclibcgnueabihf/bin | head -n 15
+          echo "BUILDKIT_ROOT=$GITHUB_WORKSPACE/arm-rockchip830-linux-uclibcgnueabihf" >> "$GITHUB_ENV"
+          echo "CARGO_TARGET_ARMV7_UNKNOWN_LINUX_UCLIBCEABIHF_LINKER=$GITHUB_WORKSPACE/arm-rockchip830-linux-uclibcgnueabihf/bin/arm-rockchip830-linux-uclibcgnueabihf-gcc" >> "$GITHUB_ENV"
 
       - name: Build opus-1.5.1 for ARMv7 uClibc
         run: |
           set -euo pipefail
           curl -fsSL https://downloads.xiph.org/releases/opus/opus-1.5.1.tar.gz -o opus-1.5.1.tar.gz
-          tar -xzf opus-1.5.1.tar.gz
-          TOOLCHAIN="$(realpath arm-rockchip830-linux-uclibcgnueabihf)"
-          export PATH="$TOOLCHAIN/bin:$PATH"
+          tar -xf opus-1.5.1.tar.gz
+          rm -f opus-1.5.1.tar.gz
           cd opus-1.5.1
-          ./configure \
+          export PATH="$BUILDKIT_ROOT/bin:$PATH"
+          export CC="$BUILDKIT_ROOT/bin/arm-rockchip830-linux-uclibcgnueabihf-gcc"
+          export AR="$BUILDKIT_ROOT/bin/arm-rockchip830-linux-uclibcgnueabihf-ar"
+          export RANLIB="$BUILDKIT_ROOT/bin/arm-rockchip830-linux-uclibcgnueabihf-ranlib"
+          export STRIP="$BUILDKIT_ROOT/bin/arm-rockchip830-linux-uclibcgnueabihf-strip"
+          CFLAGS="-O2 -fPIC" ./configure \
             --host=arm-rockchip830-linux-uclibcgnueabihf \
             --prefix="$(pwd)" \
             --disable-shared \
             --enable-static \
+            --with-pic \
             --disable-doc \
             --disable-extra-programs
           make -j"$(nproc)"
           make install
-          ls -la lib
+          echo "OPUS_LIB_DIR=$(pwd)/lib" >> "$GITHUB_ENV"
 
-      - name: Ensure netboot.xyz ISO exists
-        working-directory: arkkvm-app
+      - name: Download netboot.xyz ISO asset
         run: |
+          set -euo pipefail
           mkdir -p assets/images
-          if [ ! -f assets/images/netboot.xyz-multiarch.iso ]; then
-            curl -fsSL -o assets/images/netboot.xyz-multiarch.iso \
-              https://boot.netboot.xyz/ipxe/netboot.xyz-multiarch.iso
-          fi
-          ls -lh assets/images/netboot.xyz-multiarch.iso
+          curl -fsSL "https://boot.netboot.xyz/ipxe/netboot.xyz-multiarch.iso" -o assets/images/netboot.xyz-multiarch.iso
 
-      - name: Setup Rust nightly (for -Z build-std)
+      - name: Setup Rust nightly
         uses: dtolnay/rust-toolchain@nightly
         with:
           components: rust-src
 
       - name: Install bindgen-cli
-        run: cargo install bindgen-cli --locked
+        run: |
+          set -euo pipefail
+          cargo install bindgen-cli
 
-      - name: Build arkkvm_app
-        working-directory: arkkvm-app
+      - name: Patch target flags for ARMv7 uClibc
+        run: |
+          set -euo pipefail
+          python3 - <<'EOF'
+          import pathlib, re
+
+          p = pathlib.Path(".cargo/config.toml")
+          text = p.read_text()
+          if "target-feature=-neon" not in text:
+              target_hdr = "[target.armv7-unknown-linux-uclibceabihf]"
+              if target_hdr in text:
+                  head, tail = text.split(target_hdr, 1)
+                  next_sec = re.search(r"\n\[", tail)
+                  sec = tail[:next_sec.start()] if next_sec else tail
+                  rest = tail[next_sec.start():] if next_sec else ""
+                  if re.search(r"rustflags\s*=\s*\[", sec):
+                      sec = re.sub(
+                          r"(rustflags\s*=\s*\[)",
+                          r'\1"-C", "target-feature=-neon", ',
+                          sec,
+                          count=1,
+                      )
+                  else:
+                      sec += '\nrustflags = ["-C", "target-feature=-neon"]\n'
+                  text = head + target_hdr + sec + rest
+              else:
+                  text += '\n[target.armv7-unknown-linux-uclibceabihf]\nrustflags = ["-C", "target-feature=-neon"]\n'
+              p.write_text(text)
+          EOF
+          sed -i '/rustc-link-lib=rockiva/d; /rustc-link-lib=rknnmrt/d' crates/rockchip_mpi_sys/build.rs
+
+      - name: Configure ARKKVM_CLOUD_PUBLIC_KEY
         env:
-          BUILDKIT_ROOT: ${{ github.workspace }}/arm-rockchip830-linux-uclibcgnueabihf
-          OPUS_LIB_DIR: ${{ github.workspace }}/opus-1.5.1/lib
-          CARGO_TARGET_ARMV7_UNKNOWN_LINUX_UCLIBCEABIHF_LINKER: ${{ github.workspace }}/arm-rockchip830-linux-uclibcgnueabihf/bin/arm-rockchip830-linux-uclibcgnueabihf-gcc
-          ARKKVM_CLOUD_PUBLIC_KEY: ${{ secrets.ARKKVM_CLOUD_PUBLIC_KEY }}
+          SECRET_KEY: ${{ secrets.ARKKVM_CLOUD_PUBLIC_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "$SECRET_KEY" ]; then
+            {
+              echo "ARKKVM_CLOUD_PUBLIC_KEY<<EOF"
+              echo "$SECRET_KEY"
+              echo "EOF"
+            } >> "$GITHUB_ENV"
+          else
+            echo "No ARKKVM_CLOUD_PUBLIC_KEY secret set; generating a local-only RSA public key for LAN build."
+            openssl genrsa -out /tmp/dummy_priv.pem 2048 2>/dev/null
+            PUB="$(openssl rsa -in /tmp/dummy_priv.pem -pubout 2>/dev/null)"
+            rm -f /tmp/dummy_priv.pem
+            {
+              echo "ARKKVM_CLOUD_PUBLIC_KEY<<EOF"
+              echo "$PUB"
+              echo "EOF"
+            } >> "$GITHUB_ENV"
+          fi
+
+      - name: Build ArkKVM App
         run: |
           set -euo pipefail
           SYSROOT="$(find "$BUILDKIT_ROOT" -maxdepth 3 -type d -name sysroot | head -n 1)"
+          echo "Detected SYSROOT: $SYSROOT"
           export BINDGEN_EXTRA_CLANG_ARGS_armv7_unknown_linux_uclibceabihf="--target=armv7-unknown-linux-gnueabihf --sysroot=$SYSROOT -I$SYSROOT/usr/include"
           export BINDGEN_EXTRA_CLANG_ARGS="--target=armv7-unknown-linux-gnueabihf --sysroot=$SYSROOT -I$SYSROOT/usr/include"
-
-          if [ -z "${ARKKVM_CLOUD_PUBLIC_KEY:-}" ]; then
-            echo "No ARKKVM_CLOUD_PUBLIC_KEY secret set; generating a local-only RSA public key for LAN build."
-            openssl genrsa -out /tmp/cloud_local.pem 2048 2>/dev/null
-            export ARKKVM_CLOUD_PUBLIC_KEY="$(openssl rsa -in /tmp/cloud_local.pem -pubout 2>/dev/null)"
-            rm -f /tmp/cloud_local.pem
-          fi
-
-          # Remove optional Rockchip AI libs absent from JetKVM's RV1106 buildkit
-          sed -i '/rustc-link-lib=rockiva/d; /rustc-link-lib=rknnmrt/d' crates/rockchip_mpi_sys/build.rs
-
-          # Work around xxhash-rust 0.8.15 bug with +neon on 32-bit armv7
-          mkdir -p .cargo
-          python3 - <<'PY'
-          from pathlib import Path
-          import re
-          cfg = Path(".cargo/config.toml")
-          text = cfg.read_text() if cfg.exists() else ""
-          if "target-feature=-neon" not in text:
-              if re.search(r"rustflags\s*=\s*\[", text):
-                  text = re.sub(
-                      r"(rustflags\s*=\s*\[)",
-                      r'\1"-C", "target-feature=-neon", ',
-                      text,
-                      count=1,
-                  )
-              else:
-                  text += '\n[target.armv7-unknown-linux-uclibceabihf]\nrustflags = ["-C", "target-feature=-neon"]\n'
-              cfg.write_text(text)
-          PY
-
           chmod +x build.sh
           ./build.sh
           test -f target/armv7-unknown-linux-uclibceabihf/release/arkkvm_app
 
       - name: Collect built binaries
         run: |
+          set -euo pipefail
           mkdir -p out
-          find arkkvm-app/target -type f -name "arkkvm_app" -exec cp {} out/ \;
-          find arkkvm-app/target -type f -name "arkkvm_usb" -exec cp {} out/ \; || true
+          cp target/armv7-unknown-linux-uclibceabihf/release/arkkvm_app out/
+          if [ -f target/armv7-unknown-linux-uclibceabihf/release/arkkvm_usb ]; then
+            cp target/armv7-unknown-linux-uclibceabihf/release/arkkvm_usb out/
+          fi
           ls -lh out/
 
-      - name: Upload built artifact
+      - name: Upload arkkvm_app artifact
         uses: actions/upload-artifact@v4
         with:
           name: arkkvm_app-rv1106
           path: out/*
           if-no-files-found: error
+          compression-level: 6
+          overwrite: false
+          include-hidden-files: false
