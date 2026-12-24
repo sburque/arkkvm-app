@@ -116,13 +116,34 @@ jobs:
         run: |
           set -euo pipefail
           SYSROOT="$(find "$BUILDKIT_ROOT" -maxdepth 3 -type d -name sysroot | head -n 1)"
-          echo "Detected SYSROOT: $SYSROOT"
-          echo "=== Rockchip libs in sysroot ==="
-          ls -la "$SYSROOT/usr/lib/"*rock* "$SYSROOT/usr/lib/"*rga* "$SYSROOT/usr/lib/"*rk* 2>/dev/null || true
-          echo "=== crates/rockchip_mpi_sys/build.rs ==="
-          cat crates/rockchip_mpi_sys/build.rs || true
           export BINDGEN_EXTRA_CLANG_ARGS_armv7_unknown_linux_uclibceabihf="--target=armv7-unknown-linux-gnueabihf --sysroot=$SYSROOT -I$SYSROOT/usr/include"
           export BINDGEN_EXTRA_CLANG_ARGS="--target=armv7-unknown-linux-gnueabihf --sysroot=$SYSROOT -I$SYSROOT/usr/include"
+
+          # Work around xxhash-rust 0.8.15 bug with +neon on 32-bit armv7
+          mkdir -p .cargo
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          cfg = Path(".cargo/config.toml")
+          text = cfg.read_text() if cfg.exists() else ""
+          if text:
+              print("=== Original .cargo/config.toml ===")
+              print(text)
+          if "target-feature=-neon" not in text:
+              if re.search(r"rustflags\s*=\s*\[", text):
+                  text = re.sub(
+                      r"(rustflags\s*=\s*\[)",
+                      r'\1"-C", "target-feature=-neon", ',
+                      text,
+                      count=1,
+                  )
+              else:
+                  text += '\n[target.armv7-unknown-linux-uclibceabihf]\nrustflags = ["-C", "target-feature=-neon"]\n'
+              cfg.write_text(text)
+          print("=== Updated .cargo/config.toml ===")
+          print(cfg.read_text())
+          PY
+
           chmod +x build.sh
           ./build.sh
           test -f target/armv7-unknown-linux-uclibceabihf/release/arkkvm_app
