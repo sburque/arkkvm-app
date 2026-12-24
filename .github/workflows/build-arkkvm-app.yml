@@ -114,8 +114,18 @@ jobs:
           OPUS_LIB_DIR: ${{ github.workspace }}/opus-1.5.1/lib
           CARGO_TARGET_ARMV7_UNKNOWN_LINUX_UCLIBCEABIHF_LINKER: ${{ github.workspace }}/arm-rockchip830-linux-uclibcgnueabihf/bin/arm-rockchip830-linux-uclibcgnueabihf-gcc
         run: |
+          set -euo pipefail
+          SYSROOT="$(find "$BUILDKIT_ROOT" -maxdepth 3 -type d -name sysroot | head -n 1)"
+          echo "Detected SYSROOT: $SYSROOT"
+          echo "=== Rockchip libs in sysroot ==="
+          ls -la "$SYSROOT/usr/lib/"*rock* "$SYSROOT/usr/lib/"*rga* "$SYSROOT/usr/lib/"*rk* 2>/dev/null || true
+          echo "=== crates/rockchip_mpi_sys/build.rs ==="
+          cat crates/rockchip_mpi_sys/build.rs || true
+          export BINDGEN_EXTRA_CLANG_ARGS_armv7_unknown_linux_uclibceabihf="--target=armv7-unknown-linux-gnueabihf --sysroot=$SYSROOT -I$SYSROOT/usr/include"
+          export BINDGEN_EXTRA_CLANG_ARGS="--target=armv7-unknown-linux-gnueabihf --sysroot=$SYSROOT -I$SYSROOT/usr/include"
           chmod +x build.sh
           ./build.sh
+          test -f target/armv7-unknown-linux-uclibceabihf/release/arkkvm_app
 
       - name: Collect built binaries
         run: |
