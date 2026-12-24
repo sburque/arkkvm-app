@@ -2101,6 +2101,9 @@ async fn handle_vcam_websocket(req: &mut Request, res: &mut Response) -> Result<
             let mut stat_start = std::time::Instant::now();
             let mut stat_frames: u64 = 0;
             let mut stat_bytes: u64 = 0;
+            let mut stat_start = std::time::Instant::now();
+            let mut stat_frames: u64 = 0;
+            let mut stat_bytes: u64 = 0;
             while let Some(Ok(msg)) = ws.recv().await {
                 if msg.is_binary() {
                     let bytes = msg.as_bytes();
@@ -2110,7 +2113,21 @@ async fn handle_vcam_websocket(req: &mut Request, res: &mut Response) -> Result<
                         && bytes[1] == 0xD8
                     {
                         let flen = bytes.len() as u64;
+                        let flen = bytes.len() as u64;
                         crate::hardware::usb::vcam::publish_jpeg_frame(bytes.to_vec());
+                        stat_frames += 1;
+                        stat_bytes += flen;
+                        if stat_start.elapsed() >= std::time::Duration::from_secs(5) {
+                            let secs = stat_start.elapsed().as_secs_f32().max(0.1);
+                            let avg_kb = (stat_bytes as f32 / stat_frames.max(1) as f32) / 1024.0;
+                            warn!("VCam WS: {:.1} fps, avg {:.1} KB/frame", stat_frames as f32 / secs, avg_kb);
+                            stat_start = std::time::Instant::now();
+                            stat_frames = 0;
+                            stat_bytes = 0;
+                        }
+                        if ws.send(Message::text("1")).await.is_err() {
+                            break;
+                        }
                         stat_frames += 1;
                         stat_bytes += flen;
                         if stat_start.elapsed() >= std::time::Duration::from_secs(5) {
